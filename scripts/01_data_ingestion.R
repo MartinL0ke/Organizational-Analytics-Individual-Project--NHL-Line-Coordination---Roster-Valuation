@@ -43,6 +43,7 @@ SEASON_LABEL <- "2024-25"               # nhl-contracts writes seasons like "202
 LEAGUE_MIN   <- 775000                  # 2024-25 league minimum salary
 LEAGUE_MAX   <- 17600000                # 2024-25 max contract (20% of the $88M cap)
 AGE_REF_DATE <- as.Date("2025-02-01")   # date age is measured at; state it in the methods
+MIN_GP_FILL  <- 20                      # unmatched skaters with >= this many GP go on the fill list
 
 # nhl-contracts: rolling GitHub release (tables) + repo raw folder (birth dates)
 CONTRACTS_RELEASE <- "https://github.com/ehlersio/nhl-contracts/releases/download/contracts"
@@ -268,23 +269,49 @@ print(collisions)
 
 # ---- 10. Cap hits: build, join, sanity ---------------------------------------------
 # contract_seasons has the cap hit per season; contracts has id, name, signing date, type.
-cap_all <- seasons_raw |>
+season_start <- function(x) suppressWarnings(as.integer(substr(x, 1, 4)))
+target_start <- season_start(SEASON_LABEL)
+
+contract_info <- contracts_raw |>
+  select(contract_key, nhl_id = player_id, contract_name = player_name,
+         signing_team = team, signed_at, signing_date_stated, contract_type,
+         term_years, start_season, end_season, expiry_status, best_tier, flags,
+         contract_cap_hit = cap_hit_usd, contract_aav = aav_usd)
+
+# (a) contracts with a per-season row for SEASON_LABEL
+from_seasons <- seasons_raw |>
   filter(season == SEASON_LABEL) |>
-  select(contract_key, cap_hit_usd, aav_usd, one_way, clause,
+  select(contract_key, season_cap_hit = cap_hit_usd, aav_usd, one_way, clause,
          season_conflicts = conflicts) |>
-  left_join(contracts_raw |>
-              select(contract_key, nhl_id = player_id, contract_name = player_name,
-                     signing_team = team, signed_at, signing_date_stated, contract_type,
-                     term_years, start_season, end_season, expiry_status, best_tier, flags),
-            by = "contract_key") |>
-  mutate(nhl_id = as.integer(nhl_id), signed_at = as.Date(signed_at),
-         key_name = norm_name(contract_name))
+  left_join(contract_info, by = "contract_key")
+
+# (b) contracts that cover SEASON_LABEL but have no per-season row
+#     (mostly deals signed from July 2024 on, where sources gave only cap hit / AAV)
+from_contracts <- contract_info |>
+  filter(season_start(start_season) <= target_start,
+         season_start(end_season)   >= target_start,
+         !contract_key %in% from_seasons$contract_key) |>
+  mutate(season_cap_hit = NA_real_, aav_usd = contract_aav)
+
+# Cap hit used in the analysis: season row first, then the contract-level cap hit,
+# then the contract-level AAV. cap_source records which one was used.
+cap_all <- bind_rows(from_seasons, from_contracts) |>
+  mutate(cap_hit_usd = coalesce(season_cap_hit, contract_cap_hit, contract_aav),
+         cap_source  = case_when(!is.na(season_cap_hit)   ~ "season_row",
+                                 !is.na(contract_cap_hit) ~ "contract_cap_hit",
+                                 !is.na(contract_aav)     ~ "contract_aav",
+                                 TRUE                     ~ NA_character_),
+         nhl_id    = as.integer(nhl_id),
+         signed_at = as.Date(signed_at),
+         key_name  = norm_name(contract_name))
+
+count(cap_all, cap_source) |> print()
 
 cat("Contract-season rows for", SEASON_LABEL, ":", nrow(cap_all),
     "| with cap hit:", sum(!is.na(cap_all$cap_hit_usd)),
     "| with NHL id:", sum(!is.na(cap_all$nhl_id)),
     "| cap hit blank because sources conflict:",
-    sum(is.na(cap_all$cap_hit_usd) & !is.na(cap_all$season_conflicts)), "\n")
+    sum(is.na(cap_all$season_cap_hit) & !is.na(cap_all$season_conflicts)), "\n")
 
 # A: rows that carry an NHL id join on it.
 # B: rows without an id join on a normalised name that is unique in the rosters.
@@ -297,20 +324,55 @@ by_name <- cap_all |>
   filter(!player_id %in% by_id$player_id) |>
   mutate(match_method = "name")
 
-# A player can hold 2+ contract rows for one season (overlapping extension, old voided
-# deal in the archive). Print them, then keep a known cap hit, most recently signed.
+# A player can hold 2+ contract rows for one season: mostly the same signing reported
+# by two sources on different dates (different contract_key), sometimes an old voided
+# deal. Print them, then keep: a known cap hit > a per-season row > most recently signed.
 bind_rows(by_id, by_name) |> add_count(player_id) |> filter(n > 1) |>
   arrange(player_id, signed_at) |>
   select(player_id, contract_name, signing_team, signed_at, contract_type, cap_hit_usd) |>
   print(n = 40)
 
 cap_hits <- bind_rows(by_id, by_name) |>
-  arrange(player_id, is.na(cap_hit_usd), desc(signed_at)) |>
+  arrange(player_id, is.na(cap_hit_usd), cap_source != "season_row", desc(signed_at)) |>
   distinct(player_id, .keep_all = TRUE) |>
   left_join(player_bio, by = "player_id") |>
   mutate(age = as.numeric(AGE_REF_DATE - birth_date) / 365.25)
 
+# Manual overrides: data/raw/cap_overrides.csv, filled by hand, one row per player with
+# a cap hit and the URL it came from. Only fills players the dataset left without a cap
+# hit; a player who already has one is reported, not overwritten.
+cap_hits$source_url <- NA_character_
+OVERRIDES_FILE <- file.path(RAW, "cap_overrides.csv")
+n_manual <- 0L
+if (file.exists(OVERRIDES_FILE)) {
+  overrides <- read_csv(OVERRIDES_FILE, show_col_types = FALSE,
+                        col_types = cols(player_id = col_integer(), cap_hit_usd = col_double(),
+                                         .default = col_character())) |>
+    filter(!is.na(cap_hit_usd))
+  if (any(is.na(overrides$source_url) | overrides$source_url == ""))
+    stop("Every filled row in cap_overrides.csv needs a source_url.")
+  has_cap <- cap_hits |> filter(!is.na(cap_hit_usd)) |> pull(player_id)
+  clash <- overrides |> filter(player_id %in% has_cap)
+  if (nrow(clash)) {
+    message(nrow(clash), " override(s) ignored: the dataset already has a cap hit for them")
+    print(clash |> select(player_id, player_name, cap_hit_usd))
+  }
+  manual <- overrides |>
+    filter(!player_id %in% has_cap) |>
+    transmute(player_id, contract_name = player_name, cap_hit_usd,
+              contract_type, source_url, cap_source = "manual", match_method = "manual")
+  n_manual <- nrow(manual)
+  cap_hits <- cap_hits |>
+    filter(!player_id %in% manual$player_id) |>
+    bind_rows(manual) |>
+    select(-any_of(c("birth_date", "age"))) |>
+    left_join(player_bio, by = "player_id") |>
+    mutate(age = as.numeric(AGE_REF_DATE - birth_date) / 365.25)
+}
+cat("Cap hits filled by hand:", n_manual, "\n")
+
 count(cap_hits, match_method) |> print()
+count(cap_hits, cap_source) |> print()        # how many cap hits came from each fallback
 cat("Matched players without a birth date:", sum(is.na(cap_hits$birth_date)), "\n")
 
 # Coverage from the skater side: who played but has no cap hit?
@@ -327,6 +389,13 @@ cap_unmatched <- skater_season |> filter(player_id %in% played_ids, !player_id %
 print(select(cap_unmatched, player_id, player_name, teams, gp, toi_min), n = 50)
 write_csv(cap_unmatched, file.path(PROC, "cap_unmatched_skaters.csv"))
 
+# Fill list: unmatched skaters with enough games to enter the analysis sample.
+# Look these up and add them to data/raw/cap_overrides.csv with a source_url.
+cap_to_fill <- cap_unmatched |> filter(gp >= MIN_GP_FILL)
+cat("Unmatched skaters with >=", MIN_GP_FILL, "GP (to fill by hand):", nrow(cap_to_fill), "\n")
+write_csv(cap_to_fill |> select(player_id, player_name, teams, gp, toi_min),
+          file.path(PROC, "cap_to_fill.csv"))
+
 # Cap-hit sanity
 print(summary(cap_hits$cap_hit_usd))
 cat("Zero cap hits:        ", sum(cap_hits$cap_hit_usd == 0, na.rm = TRUE), "\n")
@@ -340,7 +409,7 @@ saveRDS(shift_long,    file.path(PROC, paste0("shift_changes_long_", SEASON, ".r
 saveRDS(skater_season, file.path(PROC, paste0("skater_season_", SEASON, ".rds")))
 write_csv(cap_hits |>
             select(player_id, contract_name, cap_hit_usd, aav_usd, contract_type, term_years,
-                   signed_at, signing_date_stated, signing_team, start_season, end_season,
+                   signed_at, signing_date_stated, signing_team, cap_source, source_url, start_season, end_season,
                    expiry_status, one_way, clause, birth_date, age, best_tier,
                    match_method, contract_key, flags),
           file.path(PROC, paste0("cap_hits_", SEASON, ".csv")))
@@ -350,13 +419,15 @@ audit <- tibble(
             "skaters_shifts_regular", "skaters_box_regular", "skaters_20plus_gp",
             "skaters_multi_team", "roster_name_collisions",
             "contract_seasons_2425", "cap_rows_matched", "cap_matched_by_name",
-            "skater_cap_match_rate", "skaters_without_cap", "contracts_release_updated_at"),
+            "skater_cap_match_rate", "skaters_without_cap", "cap_filled_manually",
+            "skaters_without_cap_min_gp", "contracts_release_updated_at"),
   value = c(n_distinct(schedule$game_id), n_distinct(pbp$game_id),
             n_distinct(shifts$game_id), nrow(reg_games),
             length(played_ids), nrow(skater_season), sum(skater_season$gp >= 20),
             sum(teams_per_player$n_teams > 1), nrow(collisions),
             nrow(cap_all), nrow(cap_hits), sum(cap_hits$match_method == "name"),
-            match_rate, n_unmatched_skaters, contracts_meta$updated_at)
+            match_rate, n_unmatched_skaters, n_manual,
+            nrow(cap_to_fill), contracts_meta$updated_at)
 )
 write_csv(audit, file.path(PROC, "audit_summary.csv"))
 print(audit, n = Inf)

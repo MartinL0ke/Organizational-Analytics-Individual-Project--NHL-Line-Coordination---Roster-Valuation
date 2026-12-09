@@ -1,0 +1,36 @@
+player_id,player_name,teams,gp,cap_hit_usd,contract_type,source_url,note
+8481605,J. LaCombe,ANA,75,925000,standard,https://www.puckpedia.com/signing/9282,
+8470600,R. Suter,STL,82,775000,standard,https://www.puckpedia.com/signing/9258,plus up to $2.225M performance bonuses
+8482175,J. Peterka,BUF,77,855833,ELC,https://capwages.com/players/john-jason-peterka,"PuckPedia lists $855,834 (rounding)"
+8484801,M. Celebrini,SJS,70,975000,ELC,https://www.tsn.ca/nhl/san-jose-sharks-sign-no-1-pick-celebrini-to-entry-level-contract-1.2145441,max ELC; bonuses not in cap hit
+8481606,J. Spence,LAK,79,1500000,standard,https://www.puckpedia.com/signing/9329,
+8477220,N. Schmidt,FLA,80,800000,standard,https://puckpedia.com/signing/9161,
+8481601,S. Holmstrom,NYI,75,850000,standard,https://www.puckpedia.com/signing/9288,
+8480834,T. Emberson,EDM,76,950000,standard,https://capwages.com/players/ty-emberson,"signed with SJS, traded to EDM"
+8481567,H. Thrun,SJS,60,1000000,standard,https://www.nhl.com/sharks/news/sharks-re-sign-defenseman-henry-thrun,
+8481178,E. Zamula,PHI,63,1700000,standard,https://www.puckpedia.com/signing/9244,
+8479378,L. Stanley,WPG,63,1250000,standard,https://www.puckpedia.com/signing/9233,
+8476856,M. Dumba,DAL,63,3750000,standard,https://puckpedia.com/signing/9012,
+8476871,T. Pearson,VGK,78,775000,standard,https://www.nhl.com/goldenknights/news/vegas-golden-knights-sign-forward-tanner-pearson-to-one-year-contract,signed after PTO
+8474037,J. van Riemsdyk,CBJ,71,900000,standard,https://www.nhl.com/bluejackets/news/blue-jackets-sign-james-van-riemsdyk-to-one-year-contract,
+8481161,J. Christiansen,CBJ,68,775000,standard,https://capwages.com/players/jake-christiansen,two-way
+8478904,S. Lorentz,TOR,80,775000,standard,https://puckpedia.com/signing/9409,signed after PTO
+8477950,T. DeAngelo,NYI,35,775000,standard,https://www.dailyfaceoff.com/news/new-york-islanders-sign-tony-deangelo-one-year-contract,signed Jan 2025; actual cap charge prorated
+8481708,Z. Jones,NYR,46,812500,extension,https://www.puckpedia.com/signing/8163,
+8481592,J. Pelletier,CGY/PHI,49,800000,standard,https://tsn.ca:443/calgary-flames-sign-f-jakob-pelletier-to-one-year-two-way-contract-1.2173986,two-way
+8480980,C. Dewar,TOR/PIT,48,1180000,standard,https://www.puckpedia.com/signing/9304,
+8479395,D. Cholowski,NYI/NJD,39,775000,standard,https://capwages.com/players/dennis-cholowski,two-way
+8474157,M. Pacioretty,TOR,37,873770,standard,https://www.prohockeyrumors.com/2024/10/maple-leafs-sign-max-pacioretty-steven-lorentz-extend-cade-webber.html,"35+ contract; up to $626,230 bonuses"
+8480871,A. Boqvist,FLA/NYI,35,775000,standard,https://www.puckpedia.com/signing/9253,
+8483768,V. Mancini,NYR/VAN,31,870000,ELC,https://www.puckpedia.com/player/victor-mancini,
+8480789,O. Wahlstrom,NYI/BOS,43,1000000,standard,https://www.puckpedia.com/signing/9310,
+8482482,A. Wilsby,NSH,23,775000,standard,https://www.puckpedia.com/signing/9295,two-way
+8477944,J. Vrana,WSH/NSH,39,775000,standard,https://www.spotrac.com/nhl/nashville-predators/cap/_/year/2024,from NSH 2024-25 cap table; weaker source
+8481655,C. Schwindt,VGK,42,800000,standard,https://www.puckpedia.com/signing/9372,two-way
+8478466,D. Sprong,VAN/SEA/NJD,30,975000,standard,https://www.puckpedia.com/signing/9299,
+8478099,K. Labanc,CBJ,34,775000,standard,https://puckpedia.com/signing/9394,
+8474715,C. Atkinson,TBL,39,900000,standard,https://puckpedia.com/signing/9154,
+8481019,D. Gustafsson,WPG,36,835000,standard,https://thescore.com/nhl/news/2936511,
+8483609,A. Klapka,CGY,31,775000,standard,https://www.puckpedia.com/signing/9337,two-way
+8474709,M. Martin,NYI,32,775000,standard,https://www.puckpedia.com/signing/9444,signed Oct 2024; actual cap charge prorated
+8481754,N. Nesterenko,ANA,20,874125,standard,https://www.dailyfaceoff.com/news/anaheim-ducks-sign-rfas-lacombe-nesterenko-to-contracts,two-way

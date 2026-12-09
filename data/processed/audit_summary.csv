@@ -8,9 +8,11 @@ skaters_box_regular,920
 skaters_20plus_gp,698
 skaters_multi_team,102
 roster_name_collisions,2
-contract_seasons_2425,1412
-cap_rows_matched,906
+contract_seasons_2425,1852
+cap_rows_matched,1027
 cap_matched_by_name,5
-skater_cap_match_rate,0.854
-skaters_without_cap,134
+skater_cap_match_rate,0.954
+skaters_without_cap,42
+cap_filled_manually,35
+skaters_without_cap_min_gp,0
 contracts_release_updated_at,2026-12-09T13:09:17+00:00
