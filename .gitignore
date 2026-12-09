@@ -1,0 +1,38 @@
+# --- R / RStudio ---
+.Rproj.user/
+.Rhistory
+.RData
+.Rapp.history
+.Ruserdata
+*.Rproj.user
+
+# --- Quarto / R Markdown render artifacts ---
+/.quarto/
+*_files/
+*_cache/
+*.knit.md
+*.utf8.md
+# keep the final self-contained report
+!deliverables/03_final_report.html
+
+# --- Jupyter ---
+.ipynb_checkpoints/
+
+# --- Large / regenerable data ---
+data/raw/*.rds
+data/processed/*.rds
+data/raw/*.parquet
+# salary CSV and audit CSVs stay tracked (small, needed for reproducibility)
+
+# --- Office temp files ---
+~$*.docx
+~$*.xlsx
+~$*.pptx
+
+# --- OS ---
+.DS_Store
+Thumbs.db
+
+# --- Secrets ---
+.Renviron
+.env
