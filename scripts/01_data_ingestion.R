@@ -1,5 +1,5 @@
 # =============================================================================
-# 01_data_ingestion.R  —  pull fastRhockey data + verify salary join keys
+# 01_data_ingestion.R  —  pull fastRhockey + nhl-contracts data, verify join keys
 # Purpose: verify availability, keys, missingness and join match rates.
 # No modelling here: this only checks that the data can support the project.
 #
@@ -7,7 +7,14 @@
 #   audit_summary.csv          numbers quoted in the proposal / methods
 #   shift_changes_long_<S>.rds one row per player per line change (input to 02)
 #   skater_season_<S>.rds      regular-season skater totals (input to 03)
-#   salary_unmatched.csv       salary rows with no NHL id (only if salary CSV exists)
+#   cap_hits_<S>.csv           one row per matched player: 2024-25 cap hit, contract
+#                              type, signing date, birth date (input to 03)
+#   cap_unmatched_skaters.csv  regular-season skaters with no 2024-25 cap hit
+#
+# Contract data: nhl-contracts (https://github.com/ehlersio/nhl-contracts), CC0 1.0.
+#   contracts.csv          one row per contract (player id, signing date, type, term)
+#   contract_seasons.csv   one row per contract x season (cap hit, AAV, clause)
+#   player_seasons.jsonl   NHL stats API player list with birth dates (repo data/raw)
 #
 # Data structure notes (fastRhockey 1.0.0):
 #   * load_nhl_shifts() is NOT one row per player shift. It is one row per line
@@ -18,7 +25,7 @@
 # =============================================================================
 
 # ---- 0. Setup ---------------------------------------------------------------
-pkgs <- c("fastRhockey", "dplyr", "tidyr", "stringi", "janitor", "readr", "here")
+pkgs <- c("fastRhockey", "dplyr", "tidyr", "stringi", "janitor", "readr", "here", "jsonlite")
 for (p in pkgs) if (!requireNamespace(p, quietly = TRUE)) install.packages(p)
 
 library(fastRhockey)
@@ -28,11 +35,19 @@ library(stringi)
 library(janitor)
 library(readr)
 library(here)     # paths relative to nhl-org-analytics.Rproj
+library(jsonlite)
 
 cat("fastRhockey version:", as.character(packageVersion("fastRhockey")), "\n")  # cite in methods
-SEASON      <- 2025                     # fastRhockey uses the END year: 2025 = 2024-25
-SALARY_FILE <- "nhl_salaries_2024.csv"  # in data/raw/; must be the 2024-25 season
-LEAGUE_MIN  <- 775000                   # 2024-25 league minimum salary
+SEASON       <- 2025                    # fastRhockey uses the END year: 2025 = 2024-25
+SEASON_LABEL <- "2024-25"               # nhl-contracts writes seasons like "2024-25"
+LEAGUE_MIN   <- 775000                  # 2024-25 league minimum salary
+LEAGUE_MAX   <- 17600000                # 2024-25 max contract (20% of the $88M cap)
+AGE_REF_DATE <- as.Date("2025-02-01")   # date age is measured at; state it in the methods
+
+# nhl-contracts: rolling GitHub release (tables) + repo raw folder (birth dates)
+CONTRACTS_RELEASE <- "https://github.com/ehlersio/nhl-contracts/releases/download/contracts"
+CONTRACTS_RAW     <- "https://raw.githubusercontent.com/ehlersio/nhl-contracts/main/data/raw"
+REFRESH_CONTRACTS <- FALSE              # TRUE re-downloads; FALSE keeps the cached copy
 
 RAW  <- here("data", "raw")
 PROC <- here("data", "processed")
@@ -46,6 +61,15 @@ cache <- function(name, expr) {
   x <- expr
   saveRDS(x, f)
   x
+}
+
+# Download one nhl-contracts file into data/raw/ once (prefix nhlcontracts_)
+get_contracts_file <- function(name, base = CONTRACTS_RELEASE) {
+  f <- file.path(RAW, paste0("nhlcontracts_", name))
+  if (REFRESH_CONTRACTS || !file.exists(f)) {
+    download.file(paste0(base, "/", name), f, mode = "wb", quiet = TRUE)
+  }
+  f
 }
 
 # NHL game_id digits 5-6: 02 = regular season, 03 = playoffs
@@ -67,18 +91,23 @@ schedule <- cache("schedule", load_nhl_schedule(seasons = SEASON))
 # Drop the CHANGE rows from pbp: they duplicate `shifts` and have no game_id
 pbp <- pbp |> filter(!is.na(game_id))
 
-# Salary table you exported yourself (optional until it exists)
-salary_path <- file.path(RAW, SALARY_FILE)
-HAVE_SALARY <- file.exists(salary_path)
-if (HAVE_SALARY) {
-  salary <- read_csv(salary_path, show_col_types = FALSE) |> clean_names()
-} else {
-  message("No salary file at ", salary_path, " -> salary checks (step 10) skipped.")
-  salary <- NULL
-}
+# Contracts and cap hits (nhl-contracts release, cached in data/raw/)
+contracts_raw  <- read_csv(get_contracts_file("contracts.csv"),        show_col_types = FALSE, guess_max = 10000)
+seasons_raw    <- read_csv(get_contracts_file("contract_seasons.csv"), show_col_types = FALSE, guess_max = 10000)
+contracts_meta <- fromJSON(get_contracts_file("timestamp.json"))
+cat("nhl-contracts release updated_at:", contracts_meta$updated_at, "\n")   # cite in methods
+
+# Birth dates: fastRhockey has none, nhl-contracts keeps the NHL stats API player list
+player_bio <- stream_in(file(get_contracts_file("player_seasons.jsonl", base = CONTRACTS_RAW)),
+                        verbose = FALSE) |>
+  as_tibble() |>
+  filter(!is.na(birth_date)) |>
+  distinct(player_id, birth_date) |>
+  distinct(player_id, .keep_all = TRUE) |>             # one birth date per player (all seasons)
+  mutate(player_id = as.integer(player_id), birth_date = as.Date(birth_date))
 
 # ---- 2. Schema -----------------------------------------------------------------
-for (nm in c("pbp", "shifts", "skaters", "rosters", "schedule", if (HAVE_SALARY) "salary")) {
+for (nm in c("pbp", "shifts", "skaters", "rosters", "schedule", "contracts_raw", "seasons_raw", "player_bio")) {
   d <- get(nm)
   cat("\n==", nm, ":", nrow(d), "rows x", ncol(d), "cols\n")
   print(names(d))
@@ -187,7 +216,7 @@ miss_tbl <- function(d) {
     arrange(desc(pct_na))
 }
 miss_tbl(skaters) |> print()
-if (HAVE_SALARY) miss_tbl(salary) |> print()
+miss_tbl(filter(seasons_raw, season == SEASON_LABEL)) |> print()   # cap hit NA = no source or a conflict
 
 # xG only exists for unblocked shot attempts
 pbp |> filter(event_type %in% c("SHOT", "MISSED_SHOT", "GOAL")) |>
@@ -215,9 +244,9 @@ skater_season <- skaters |>
          pts_per_60 = if_else(toi_min > 0, points / toi_min * 60, NA_real_))
 cat("Regular-season skaters (box):", nrow(skater_season),
     "| with >= 20 GP:", sum(skater_season$gp >= 20), "\n")
-# Note: rosters have no birth date -> age must come from the salary source.
+# Note: rosters have no birth date -> age comes from player_bio (step 10).
 
-# ---- 9. Name normalisation for the salary join -----------------------------------
+# ---- 9. Name normalisation (fallback join for rows without an NHL id) -------------
 norm_name <- function(x) {
   x |>
     stri_trans_general("Latin-ASCII") |>   # Stützle -> Stutzle
@@ -226,8 +255,6 @@ norm_name <- function(x) {
     gsub("\\s+", " ", x = _) |>
     trimws()
 }
-# Salary sources often store "Last, First": flip it if so
-flip_last_first <- function(x) ifelse(grepl(",", x), sub("^(.*),\\s*(.*)$", "\\2 \\1", x), x)
 
 ros_keys <- rosters |>
   distinct(player_id, full_name, position_code) |>
@@ -235,72 +262,114 @@ ros_keys <- rosters |>
   distinct(player_id, key_name, position_code)
 
 # Same normalised name, different NHL ids (2024-25: Elias Pettersson, Matt Murray).
-# These need a manual id in the salary CSV or a position/team tie-break.
+# Names in this list are never matched by name, only by id.
 collisions <- ros_keys |> distinct(player_id, key_name) |> count(key_name) |> filter(n > 1)
 print(collisions)
 
-# ---- 10. Salary join + cap-hit sanity (only if the CSV exists) ----------------------
-NAME_SAL <- "player"    # salary name column (after clean_names)
-CAP      <- "cap_hit"   # salary cap-hit column
+# ---- 10. Cap hits: build, join, sanity ---------------------------------------------
+# contract_seasons has the cap hit per season; contracts has id, name, signing date, type.
+cap_all <- seasons_raw |>
+  filter(season == SEASON_LABEL) |>
+  select(contract_key, cap_hit_usd, aav_usd, one_way, clause,
+         season_conflicts = conflicts) |>
+  left_join(contracts_raw |>
+              select(contract_key, nhl_id = player_id, contract_name = player_name,
+                     signing_team = team, signed_at, signing_date_stated, contract_type,
+                     term_years, start_season, end_season, expiry_status, best_tier, flags),
+            by = "contract_key") |>
+  mutate(nhl_id = as.integer(nhl_id), signed_at = as.Date(signed_at),
+         key_name = norm_name(contract_name))
 
-match_rate <- NA_real_; n_unmatched_skaters <- NA_integer_
+cat("Contract-season rows for", SEASON_LABEL, ":", nrow(cap_all),
+    "| with cap hit:", sum(!is.na(cap_all$cap_hit_usd)),
+    "| with NHL id:", sum(!is.na(cap_all$nhl_id)),
+    "| cap hit blank because sources conflict:",
+    sum(is.na(cap_all$cap_hit_usd) & !is.na(cap_all$season_conflicts)), "\n")
 
-if (HAVE_SALARY) {
-  stopifnot(NAME_SAL %in% names(salary), CAP %in% names(salary))
-  salary <- salary |>
-    mutate(key_name = norm_name(flip_last_first(.data[[NAME_SAL]])),
-           cap_num  = parse_number(as.character(.data[[CAP]])))
+# A: rows that carry an NHL id join on it.
+# B: rows without an id join on a normalised name that is unique in the rosters.
+by_id <- cap_all |>
+  filter(!is.na(nhl_id), nhl_id %in% ros_keys$player_id) |>
+  mutate(player_id = nhl_id, match_method = "player_id")
+by_name <- cap_all |>
+  filter(is.na(nhl_id), !key_name %in% collisions$key_name) |>
+  inner_join(ros_keys |> distinct(player_id, key_name), by = "key_name") |>
+  filter(!player_id %in% by_id$player_id) |>
+  mutate(match_method = "name")
 
-  matched <- salary |>
-    left_join(ros_keys |> distinct(player_id, key_name), by = "key_name",
-              relationship = "many-to-many")
+# A player can hold 2+ contract rows for one season (overlapping extension, old voided
+# deal in the archive). Print them, then keep a known cap hit, most recently signed.
+bind_rows(by_id, by_name) |> add_count(player_id) |> filter(n > 1) |>
+  arrange(player_id, signed_at) |>
+  select(player_id, contract_name, signing_team, signed_at, contract_type, cap_hit_usd) |>
+  print(n = 40)
 
-  match_rate <- round(mean(!is.na(matched$player_id[!duplicated(matched$key_name)])), 3)
-  cat("Salary rows:                ", nrow(salary), "\n")
-  cat("Match rate (salary -> NHL): ", match_rate, "\n")
-  cat("Salary names matching >1 id:", sum(salary$key_name %in% collisions$key_name), "\n")
+cap_hits <- bind_rows(by_id, by_name) |>
+  arrange(player_id, is.na(cap_hit_usd), desc(signed_at)) |>
+  distinct(player_id, .keep_all = TRUE) |>
+  left_join(player_bio, by = "player_id") |>
+  mutate(age = as.numeric(AGE_REF_DATE - birth_date) / 365.25)
 
-  # Who failed to match? Read this list by eye and fix spellings in the CSV.
-  unmatched <- anti_join(salary, ros_keys, by = "key_name")
-  print(select(unmatched, any_of(c(NAME_SAL, "team", "pos", CAP))), n = 50)
-  write_csv(unmatched, file.path(PROC, "salary_unmatched.csv"))
+count(cap_hits, match_method) |> print()
+cat("Matched players without a birth date:", sum(is.na(cap_hits$birth_date)), "\n")
 
-  # Reverse direction: skaters who played but have no cap-hit row
-  ids_with_salary <- unique(na.omit(matched$player_id))
-  n_unmatched_skaters <- sum(!played_ids %in% ids_with_salary)
-  cat("Skaters with shifts but no salary match:", n_unmatched_skaters,
-      "of", length(played_ids), "\n")
+# Coverage from the skater side: who played but has no cap hit?
+ids_with_cap <- cap_hits$player_id[!is.na(cap_hits$cap_hit_usd)]
+n_unmatched_skaters <- sum(!played_ids %in% ids_with_cap)
+match_rate <- round(mean(played_ids %in% ids_with_cap), 3)
+cat("Regular-season skaters with a cap hit:", length(played_ids) - n_unmatched_skaters,
+    "of", length(played_ids), "(", match_rate, ")\n")
 
-  # Cap-hit sanity
-  print(summary(salary$cap_num))
-  cat("Zero cap hits:        ", sum(salary$cap_num == 0, na.rm = TRUE), "\n")
-  cat("Below league minimum: ", sum(salary$cap_num < LEAGUE_MIN, na.rm = TRUE), "\n")
-  salary |> count(key_name) |> filter(n > 1) |> print()   # listed twice (trade / retained / buyout)
-}
+# Read this list by eye: likely signings after July 2024 that no public source
+# described (compare with gaps.csv in the nhl-contracts release), or conflicts.
+cap_unmatched <- skater_season |> filter(player_id %in% played_ids, !player_id %in% ids_with_cap) |>
+  arrange(desc(toi_min))
+print(select(cap_unmatched, player_id, player_name, teams, gp, toi_min), n = 50)
+write_csv(cap_unmatched, file.path(PROC, "cap_unmatched_skaters.csv"))
+
+# Cap-hit sanity
+print(summary(cap_hits$cap_hit_usd))
+cat("Zero cap hits:        ", sum(cap_hits$cap_hit_usd == 0, na.rm = TRUE), "\n")
+cat("Below league minimum: ", sum(cap_hits$cap_hit_usd < LEAGUE_MIN, na.rm = TRUE), "\n")
+cat("Above max contract:   ", sum(cap_hits$cap_hit_usd > LEAGUE_MAX, na.rm = TRUE), "\n")
+count(cap_hits, contract_type) |> print()   # ELC / standard / extension
+count(cap_hits, best_tier) |> print()       # source confidence tier (A best, E archive)
 
 # ---- 11. Save -----------------------------------------------------------------------
 saveRDS(shift_long,    file.path(PROC, paste0("shift_changes_long_", SEASON, ".rds")))
 saveRDS(skater_season, file.path(PROC, paste0("skater_season_", SEASON, ".rds")))
+write_csv(cap_hits |>
+            select(player_id, contract_name, cap_hit_usd, aav_usd, contract_type, term_years,
+                   signed_at, signing_date_stated, signing_team, start_season, end_season,
+                   expiry_status, one_way, clause, birth_date, age, best_tier,
+                   match_method, contract_key, flags),
+          file.path(PROC, paste0("cap_hits_", SEASON, ".csv")))
 
 audit <- tibble(
   item  = c("games_schedule", "games_pbp", "games_shifts", "games_regular_season",
             "skaters_shifts_regular", "skaters_box_regular", "skaters_20plus_gp",
             "skaters_multi_team", "roster_name_collisions",
-            "salary_rows", "salary_match_rate", "skaters_without_salary"),
+            "contract_seasons_2425", "cap_rows_matched", "cap_matched_by_name",
+            "skater_cap_match_rate", "skaters_without_cap", "contracts_release_updated_at"),
   value = c(n_distinct(schedule$game_id), n_distinct(pbp$game_id),
             n_distinct(shifts$game_id), nrow(reg_games),
             length(played_ids), nrow(skater_season), sum(skater_season$gp >= 20),
             sum(teams_per_player$n_teams > 1), nrow(collisions),
-            if (HAVE_SALARY) nrow(salary) else NA, match_rate, n_unmatched_skaters)
+            nrow(cap_all), nrow(cap_hits), sum(cap_hits$match_method == "name"),
+            match_rate, n_unmatched_skaters, contracts_meta$updated_at)
 )
 write_csv(audit, file.path(PROC, "audit_summary.csv"))
 print(audit, n = Inf)
 
 # -----------------------------------------------------------------------------
 # NOTES
-# * Salary CSV: one row per player-season with at least player, team, position,
-#   cap_hit, and birth date (age is not in fastRhockey). Record source + pull date
-#   in data/raw/README.md.
+# * nhl-contracts: cite with the release's updated_at (printed above, in the audit).
+#   2024-25 cap hits come mostly from archived CapFriendly pages (contracts active in
+#   July 2024); later deals appear only if a club release, NHL.com, ESPN, PuckPedia's
+#   Bluesky posts or r/hockey described them. Fields sources disagree on are blank and
+#   named in `conflicts` (the per-source values are in the release's claims tables).
+# * Cached files in data/raw/ keep runs reproducible; set REFRESH_CONTRACTS <- TRUE
+#   only when you deliberately want a newer release.
 # * If any load_nhl_* call errors, try nhl_game_shifts(game_id) / nhl_game_pbp(game_id)
 #   on a few games and check help(package = "fastRhockey").
 # -----------------------------------------------------------------------------

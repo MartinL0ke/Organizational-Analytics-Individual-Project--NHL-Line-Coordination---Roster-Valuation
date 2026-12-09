@@ -36,10 +36,10 @@ The project examines professional NHL franchises as high-stakes organizations op
 nhl-org-analytics/
 ├── README.md                     # Project overview, timeline, and reproducibility guide
 ├── data/
-│   ├── raw/                      # Unmodified external files (e.g., NHL salary/cap-hit CSV)
+│   ├── raw/                      # Cached downloads: fastRhockey .rds + nhl-contracts CSVs
 │   └── processed/                # Cleaned, joined player-season and network edge-list tables
 ├── scripts/
-│   ├── 01_data_ingestion.R       # Pulls fastRhockey data & verifies salary CSV join keys
+│   ├── 01_data_ingestion.R       # Pulls fastRhockey + nhl-contracts data, builds cap-hit table, audits joins
 │   ├── 02_network_metrics.R      # Builds shift/line graphs and computes node centrality
 │   └── 03_models_and_plots.R     # Runs sorting regressions and exports poster/report visuals
 ├── deliverables/
@@ -62,17 +62,24 @@ nhl-org-analytics/
   * `load_nhl_pbp()` — Play-by-play events, expected goals (`xG`), and on-ice player IDs.
   * `load_nhl_rosters()` — Player metadata, positions, teams, and identifiers.
 
-### Secondary Data (Salary & Contract Data)
-* **Source:** Public NHL cap-hit / contract dataset saved in `data/raw/` (e.g., `nhl_salaries_2024.csv`).
-* **Key Fields:** Player name/ID, team abbreviation, season cap hit, contract term/status.
+### Secondary Data (Contracts & Cap Hits)
+* **Source:** [`nhl-contracts`](https://github.com/ehlersio/nhl-contracts) open dataset (data licence CC0 1.0), downloaded from its rolling `contracts` GitHub release and cached in `data/raw/` as `nhlcontracts_*.csv`.
+* **Tables Used:**
+  * `contract_seasons.csv` — one row per contract and season: cap hit, AAV, salary structure, clause.
+  * `contracts.csv` — one row per contract: NHL player ID, name, signing date, contract type, term, expiry status, source confidence tier.
+  * `timestamp.json` — release date, cited in the report for reproducibility.
+  * `player_seasons.jsonl` (repo `data/raw/`) — NHL stats API player list with birth dates, used for the age control (fastRhockey has none).
+* **Join:** NHL player ID where the dataset carries it; otherwise a normalized name, only when the name is unique among the season's NHL players.
+* **Coverage note:** 2024-25 cap hits come mostly from archived CapFriendly pages (contracts active in July 2024). Later signings appear only when a public source described them; the release's `gaps.csv` lists known gaps. Fields that sources disagree on are left blank and named in `conflicts`.
+* **Output:** `data/processed/cap_hits_2025.csv` (one row per matched player, with age) and `cap_unmatched_skaters.csv`, plus `audit_summary.csv`.
 
 ### Reproducing the R Environment
 Run the following in RStudio to install required dependencies:
 
 ```r
 required_pkgs <- c(
-  "fastRhockey", "tidyverse", "igraph", "tidygraph", 
-  "ggraph", "broom", "janitor", "quarto"
+  "fastRhockey", "tidyverse", "igraph", "tidygraph",
+  "ggraph", "broom", "janitor", "quarto", "here", "jsonlite"
 )
 
 new_pkgs <- required_pkgs[!(required_pkgs %in% installed.packages()[, "Package"])]
