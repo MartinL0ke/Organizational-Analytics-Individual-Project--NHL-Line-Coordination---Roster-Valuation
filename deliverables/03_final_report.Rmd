@@ -184,11 +184,17 @@ Network centrality describes observed co-ice structure, not passing, communicati
 
 Team and player comparisons help make the network measures interpretable but require caution. The player examples are selected high-centrality cases, not a representative sample. Team means exclude traded players and summarize qualifying individuals rather than full rosters or payroll; the 14 to 22 skaters per club differ in selection and deployment. Therefore, a team-level pattern cannot be inferred from individual-level estimates, or vice versa.
 
+For organizations, M1 finds no distinct brokerage premium after measured production, position, age, contract type, and ice time. It does not mean clubs reward only visible individual statistics: points per 60 and deployment relate to pay, but role, reputation, bargaining power, and unmeasured performance may also matter. Brokerage may overlap with these signals or be hard to attribute. M4's larger recent-contract estimate (+16.1%; 95% CI −0.8% to +35.7%; n = 344; p = .062) is compatible with a premium, but also with no effect. Its wide interval makes this a hypothesis to test, not evidence that newer contracts price team roles.
+
+For ordinary firms, Sorting assigns people to jobs and rewards observable performance; Structuring shapes collaboration and joint output. Individual metrics may miss coordination value when contributions are complementary and difficult to attribute. This study does not show firms underpay connectors; it cautions against assuming individual measures capture team contributions.
+
+If brokerage is not priced, a club might gain by finding useful connectors before competitors and placing them in effective combinations. But this analysis does not show they improve results or are undervalued; players may capture value later if their contribution is demonstrable. If the role is not useful or measurable, neither side necessarily gains.
+
 # Recommendations
 
-1. Use network measures as scouting context. Review brokerage alongside production, role, video, and deployment. Do not assign a contract premium or discount based on betweenness alone.
-2. Validate before operational use. Extend the analysis across seasons, account for team and player heterogeneity, and compare out-of-sample forecasts with and without network variables. Test whether results differ by position, usage, and contract timing.
-3. Improve measurement and governance. Retain source flags for manual cap-hit values, document roster and trade handling, and refresh the team summary using payroll-level data before making financial comparisons.
+1. **Use network measures as operational context.** **Owner:** analytics and coaching staff. **When:** line planning or trade-deadline reviews. **How to assess:** compare connectivity and concentration before and after roster changes, alongside video and on-ice performance; centrality alone is not success or a contract rationale.
+2. **Validate before valuation use.** **Owner:** analytics staff with contract negotiators and the GM. **When:** before contract talks or adopting a valuation model. **How to assess:** compare multi-season, out-of-sample cap-hit prediction error with and without network measures. Use them only if gains are consistent across specifications.
+3. **Improve measurement and financial comparisons.** **Owner:** analytics/data staff with the cap/contract team. **When:** preseason roster planning and contract talks. **How to assess:** audit match coverage and manual corrections, document trade attribution, and reconcile payroll comparisons to official team cap data.
 
 # Conclusion
 
