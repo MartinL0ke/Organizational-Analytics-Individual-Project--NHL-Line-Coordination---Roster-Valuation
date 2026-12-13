@@ -3,7 +3,7 @@
 **Course:** Organizational Analytics: Data, Models, and People (MAAI 2028, Term 1)  
 **Institution:** ESMT Berlin  
 **Author:** Martin Loke  
-**Tools:** R / RStudio (`fastRhockey`, `tidyverse`, `igraph`, `Quarto` / `R Markdown`)
+**Tools:** R / RStudio (`fastRhockey`, `tidyverse`, `igraph`, `R Markdown`)
 
 ---
 
@@ -41,15 +41,26 @@ nhl-org-analytics/
 ├── scripts/
 │   ├── 01_data_ingestion.R       # Pulls fastRhockey + nhl-contracts data, builds cap-hit table, audits joins
 │   ├── 02_network_metrics.R      # Builds shift/line graphs and computes node centrality
-│   └── 03_models_and_plots.R     # Runs sorting regressions and exports poster/report visuals
+│   └── 03_models_and_plots.R     # Runs regressions and exports player-, team-, and position-level visuals
 ├── deliverables/
 │   ├── 01_proposal.docx          # 400-word, 3-paragraph project proposal
 │   ├── 02_poster.pdf             # Conference poster PDF
 │   ├── 03_final_report.docx      # 1,800-word final Word report
-│   ├── 03_final_report.qmd       # Reproducible Quarto source file
+│   ├── 03_final_report.Rmd       # Reproducible R Markdown source file
 │   └── 03_final_report.html      # Self-contained rendered HTML report
 └── nhl-org-analytics.Rproj       # RStudio project file
 ```
+
+The analysis script exports named examples of the six highest-betweenness players in each position group and a descriptive comparison of all teams. Team averages use skaters with at least 20 games who played for one team; cap hit is reported as the mean player cap hit, not team payroll. Traded players are excluded from that team comparison so their full-season cap hit is not attributed to multiple clubs.
+
+Render the final report's Word and self-contained HTML versions from the same source:
+
+```r
+rmarkdown::render("deliverables/03_final_report.Rmd", output_format = "word_document")
+rmarkdown::render("deliverables/03_final_report.Rmd", output_format = "html_document")
+```
+
+Rendering requires the listed R packages and a Pandoc installation (included with many RStudio installations). The report uses the saved analysis sample and outputs; reproducing that sample from raw data requires the cached files described above.
 
 ---
 
@@ -79,7 +90,8 @@ Run the following in RStudio to install required dependencies:
 ```r
 required_pkgs <- c(
   "fastRhockey", "tidyverse", "igraph", "tidygraph",
-  "ggraph", "broom", "janitor", "quarto", "here", "jsonlite"
+  "ggraph", "broom", "janitor", "here", "jsonlite",
+  "sandwich", "rmarkdown", "knitr"
 )
 
 new_pkgs <- required_pkgs[!(required_pkgs %in% installed.packages()[, "Package"])]

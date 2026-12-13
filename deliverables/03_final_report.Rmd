@@ -1,0 +1,232 @@
+---
+title: "NHL Line Coordination and Roster Valuation"
+subtitle: "Individual players, teams, and the 2024-25 season"
+author: "Martin Loke"
+date: "December 2026"
+output:
+  html_document:
+    self_contained: true
+    number_sections: false
+    toc: false
+    math_method: mathml
+  word_document:
+    number_sections: false
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = FALSE,
+  message = FALSE,
+  warning = FALSE,
+  out.width = "95%"
+)
+
+library(dplyr)
+library(readr)
+library(ggplot2)
+library(knitr)
+library(here)
+library(sandwich)
+
+analysis <- read_csv(
+  here("data", "processed", "analysis_sample_2025.csv"),
+  show_col_types = FALSE
+) |>
+  mutate(contract_type = relevel(factor(contract_type), ref = "standard"))
+
+players <- read_csv(
+  here("output", "tables", "player_brokerage_top12_2025.csv"),
+  show_col_types = FALSE
+)
+teams <- read_csv(
+  here("output", "tables", "team_summary_2025.csv"),
+  show_col_types = FALSE
+)
+
+controls <- "pts_per_60 + xg_share_5v5 + defenceman + age + toi_5v5_per_gp + contract_type + multi_team"
+models <- list(
+  M0_controls = lm(as.formula(paste("log_cap ~", controls)), data = analysis),
+  M1_betweenness = lm(
+    as.formula(paste("log_cap ~ btw_rank +", controls)),
+    data = analysis
+  ),
+  M2_concentration = lm(
+    as.formula(paste("log_cap ~ hhi_rank +", controls)),
+    data = analysis
+  ),
+  M3_no_ELC = lm(
+    as.formula(paste("log_cap ~ btw_rank +", controls)),
+    data = filter(analysis, contract_type != "ELC") |> droplevels()
+  )
+)
+
+robust_term <- function(model, term) {
+  v <- vcovHC(model, type = "HC1")
+  estimate <- coef(model)[[term]]
+  se <- sqrt(diag(v))[[term]]
+  critical <- qt(0.975, df.residual(model))
+  tibble(
+    estimate = estimate,
+    std_error = se,
+    ci_low = estimate - critical * se,
+    ci_high = estimate + critical * se,
+    p_value = 2 * pt(abs(estimate / se), df.residual(model), lower.tail = FALSE)
+  )
+}
+
+network_results <- bind_rows(
+  robust_term(models$M1_betweenness, "btw_rank") |> mutate(model = "M1: Betweenness"),
+  robust_term(models$M2_concentration, "hhi_rank") |> mutate(model = "M2: Partner concentration"),
+  robust_term(models$M3_no_ELC, "btw_rank") |> mutate(model = "M3: Excluding ELCs")
+) |>
+  mutate(
+    effect_pct = 100 * (exp(estimate) - 1),
+    low_pct = 100 * (exp(ci_low) - 1),
+    high_pct = 100 * (exp(ci_high) - 1),
+    n = vapply(
+      c("M1_betweenness", "M2_concentration", "M3_no_ELC"),
+      \(name) nobs(models[[name]]),
+      numeric(1)
+    ),
+    r_squared = vapply(
+      c("M1_betweenness", "M2_concentration", "M3_no_ELC"),
+      \(name) summary(models[[name]])$r.squared,
+      numeric(1)
+    )
+  )
+
+player_display <- players |>
+  group_by(position_group) |>
+  slice_head(n = 3) |>
+  ungroup() |>
+  transmute(
+    Player = player_name,
+    Team = teams,
+    Position = position,
+    `Cap hit (USD millions)` = round(cap_hit_usd / 1e6, 2),
+    `Betweenness (within-team normalized)` = round(betweenness, 3)
+  )
+```
+
+# Executive Summary
+
+This report examines whether a skater's role in a team's 5-on-5 collaboration network is associated with 2024-25 NHL cap hit. It connects Structuring (how repeated co-ice relationships organize work) to Sorting (how organizations select, deploy, and pay players). The analysis covers 698 skaters with at least 20 regular-season games. Alongside the league-wide model, it looks at named player examples and all 32 teams.
+
+The central result is inconclusive: moving from the lowest to highest within-team betweenness rank is associated with an estimated 5.6% higher cap hit, but the 95% confidence interval spans −5.6% to +18.2% (p = .342). Adding network position barely changes model fit (R² = .6624 to .6629). This is not evidence that brokerage earns a salary premium, nor a causal estimate. Named players illustrate how varied network roles can be; team comparisons are descriptive and use average qualifying-player cap hits, not payroll.
+
+Teams should therefore treat network position as context for role and roster design, not as a stand-alone valuation rule. Pair it with performance and deployment evidence, and test whether it improves out-of-sample forecasts across multiple seasons before using it in contract decisions.
+
+\newpage
+
+# Introduction
+
+NHL clubs allocate a hard-capped roster across players whose contributions depend on coordinated deployment. Conventional box-score measures do not describe how a player connects otherwise separate teammate groups. This project asks a substantive organizational question: how does the structure of on-ice collaboration relate to player valuation and roster construction? The testable question is whether a skater with a higher within-team 5-on-5 betweenness rank has a higher annual cap hit after accounting for production, role, and contract characteristics.
+
+The project applies the course frameworks of Structuring and Sorting. Structuring is represented by co-ice ties and network brokerage; Sorting is represented by cap hit and the allocation of playing time. The analysis is associational: compensation is negotiated before or during a season, while observed network roles and performance may reflect the same underlying ability, team system, or deployment choices.
+
+# Methods
+
+Regular-season 2024-25 shift and play-by-play data were obtained through [fastRhockey](https://cran.r-project.org/package=fastRhockey), a SportsDataverse package. Contract and cap-hit information came from the open [nhl-contracts dataset](https://github.com/ehlersio/nhl-contracts), whose 2024-25 release combines archived public sources and identifies known gaps. Player identifiers were used for joins where available; unique normalized names were used otherwise. The audit reports a 95.4% overall skater cap-hit match rate, 42 unmatched skaters, and no missing cap hits among skaters meeting the 20-game threshold. Thirty-five values were manually filled and should be interpreted with that provenance in mind.
+
+The analysis sample contains skaters with at least 20 regular-season games and complete model variables (n = `r nrow(analysis)`). For each team, skaters are connected by the minutes they shared on ice during 5-on-5 play; special teams, empty-net situations, and 3-on-3 overtime are excluded. Edge distance is the inverse of shared minutes, and betweenness is normalized within each team. A percentile rank from 0 to 1 makes the coefficient comparable across teams of different sizes. For traded players, team ranks are averaged using 5-on-5 ice time. Partner concentration (HHI) is tested as an alternative network measure.
+
+The outcome is log annual cap hit. OLS models include points per 60, 5-on-5 expected-goals share, defenceman indicator, age, 5-on-5 ice time per game, contract type, and multi-team status. The primary model adds betweenness rank; the alternative model adds partner-concentration rank; and a robustness model excludes entry-level contracts (ELCs). Standard errors and 95% intervals use HC1 heteroskedasticity-robust estimates. The team comparison is descriptive: it includes all 32 clubs and only skaters with at least 20 games who played for one team. Its cap measure is the unweighted mean of individual cap hits, not team payroll; network averages are weighted by 5-on-5 ice time.
+
+```{r network-figure, fig.cap="Example 5-on-5 co-ice network for Carolina. Edges represent shared ice time; node size represents normalized betweenness. This is one team's structure, not a league-wide result."}
+knitr::include_graphics(here("output", "figures", "fig3_network_CAR.png"))
+```
+
+# Results
+
+The betweenness estimate is positive but uncertain. In the primary model, a full within-team rank increase corresponds to an estimated 5.6% cap-hit difference; its 95% interval ranges from −5.6% to +18.2% and includes zero (p = .342). The controls-only model explains 66.24% of sample variation; adding betweenness raises R² by only 0.0005. Partner-concentration rank is also not statistically distinguishable from zero (p = .690). Excluding ELCs leaves the betweenness estimate inconclusive (n = 601; p = .281). These results do not support a reliable network premium.
+
+Points per 60 and 5-on-5 ice time per game are positively associated with cap hit in the adjusted models. The estimated 5-on-5 expected-goals share association is not statistically distinguishable from zero in these specifications. These are conditional associations, not causal effects.
+
+```{r coefficients, fig.cap="Network coefficients and HC1 robust 95% confidence intervals. The interval crossing zero indicates that the estimated association is uncertain."}
+knitr::include_graphics(here("output", "figures", "fig2_coefficients.png"))
+```
+
+Individual examples show that prominent brokerage roles occur across player types. Among the highest-betweenness examples are Morgan Rielly (TOR), Mario Ferraro (SJS), and Alex Vlasic (CHI) among defencemen, and Sean Kuraly (CBJ), Alex Newhook (MTL), and Andrew Mangiapane (WSH) among forwards. These are descriptive examples selected from each group's six highest-betweenness skaters, not evidence that these players are under- or over-valued.
+
+```{r player-figure, fig.cap="Six highest-betweenness examples in each position group. Point size shows cap hit; centrality is normalized within the player's team."}
+knitr::include_graphics(here("output", "figures", "fig5_player_brokerage_2025.png"))
+```
+
+Across all 32 teams, Pittsburgh has the highest time-weighted mean betweenness (0.097) and Anaheim the lowest (0.047). Pittsburgh also has the highest mean cap hit among the eligible single-team skaters ($4.52 million), while Anaheim has the lowest ($2.43 million). The chart does not establish that one team-level measure explains the other: roster composition, playing time, and team systems differ, and no team-level regression is estimated.
+
+```{r team-figure, fig.cap="All 32 teams. Each point is a club's time-weighted mean betweenness and unweighted mean individual cap hit among eligible single-team skaters; point size is the number of qualifying skaters. This is descriptive, not a team-payroll comparison."}
+knitr::include_graphics(here("output", "figures", "fig6_team_summary_2025.png"))
+```
+
+# Discussion
+
+The evidence does not show that occupying a brokerage position independently predicts compensation after the included controls. The point estimate is compatible with both a modest negative association and a meaningful positive one, so the result should be read as imprecise rather than as proof that network structure never matters. The small change in R² also indicates little incremental explanatory value in this single-season specification.
+
+Network centrality describes observed co-ice structure, not passing, communication, leadership, or causal influence. It is shaped by coaching, line combinations, injuries, and ice time. Although the model controls for time on ice and measured performance, unobserved skill, role, contract timing, team fixed effects, and bargaining context remain. Cap hit is a negotiated contract value, not cash paid or a direct measure of player value. The one-season design also limits generalization.
+
+Team and player comparisons help make the network measures interpretable but require caution. The player examples are selected high-centrality cases, not a representative sample. Team means exclude traded players and summarize qualifying individuals rather than full rosters or payroll; the 14 to 22 skaters per club differ in selection and deployment. Therefore, a team-level pattern cannot be inferred from individual-level estimates, or vice versa.
+
+# Recommendations
+
+1. Use network measures as scouting context. Review brokerage alongside production, role, video, and deployment. Do not assign a contract premium or discount based on betweenness alone.
+2. Validate before operational use. Extend the analysis across seasons, account for team and player heterogeneity, and compare out-of-sample forecasts with and without network variables. Test whether results differ by position, usage, and contract timing.
+3. Improve measurement and governance. Retain source flags for manual cap-hit values, document roster and trade handling, and refresh the team summary using payroll-level data before making financial comparisons.
+
+# Conclusion
+
+The 2024-25 evidence suggests that network brokerage may describe how players are deployed, but does not establish a reliable compensation premium or team advantage. A multi-season, out-of-sample validation is needed before network centrality can inform valuation decisions.
+
+# Sources
+
+- [fastRhockey](https://cran.r-project.org/package=fastRhockey), SportsDataverse data access for NHL shifts, play-by-play, and rosters.
+- [nhl-contracts](https://github.com/ehlersio/nhl-contracts), open contract and cap-hit dataset (CC0 1.0); release snapshot recorded in the project audit as updated 9 December 2026.
+
+# Appendix: Reproducibility and supplementary tables
+
+The analysis sample and generated tables/figures are read from the project directory. The report re-estimates all four OLS specifications and HC1 confidence intervals from `data/processed/analysis_sample_2025.csv`. Rebuilding the underlying sample from raw downloads requires the cached source files used by the ingestion and network scripts.
+
+## Network model estimates
+
+```{r appendix-model-table}
+network_results |>
+  transmute(
+    Model = model,
+    `Effect (%)` = round(effect_pct, 1),
+    `95% interval (%)` = sprintf("%.1f to %.1f", low_pct, high_pct),
+    `p-value` = signif(p_value, 3),
+    N = n,
+    `R-squared` = round(r_squared, 4)
+  ) |>
+  kable(caption = "Network term estimates across primary and robustness models.")
+```
+
+## Named player examples
+
+```{r appendix-player-table}
+players |>
+  transmute(
+    Player = player_name,
+    Team = teams,
+    Position = position,
+    `Games played` = gp,
+    Points = points,
+    `Cap hit (USD millions)` = round(cap_hit_usd / 1e6, 2),
+    `Betweenness` = round(betweenness, 3),
+    `Within-team rank` = round(btw_rank, 2)
+  ) |>
+  kable(caption = "Six highest-betweenness players in each position group.")
+```
+
+## All-team descriptive comparison
+
+```{r appendix-team-table}
+teams |>
+  transmute(
+    Team = team_abbr,
+    `Qualifying skaters` = n_skaters,
+    `Mean player cap hit (USD millions)` = round(mean_player_cap_hit_usd / 1e6, 2),
+    `TOI-weighted mean betweenness` = round(mean_betweenness_toi_weighted, 3),
+    `TOI-weighted mean rank` = round(mean_btw_rank_toi_weighted, 3)
+  ) |>
+  kable(caption = "All 32 teams; descriptive subset definitions are stated in Methods.")
+```

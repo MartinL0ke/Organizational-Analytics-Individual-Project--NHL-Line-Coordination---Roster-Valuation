@@ -9,9 +9,11 @@
 # Outputs:
 #   data/processed/  analysis_sample_<S>.csv
 #   output/tables/   models_<S>.csv (coefficients, robust SEs), model_fit_<S>.csv,
-#                    descriptives_<S>.csv
+#                    descriptives_<S>.csv, player_brokerage_top12_<S>.csv,
+#                    team_summary_<S>.csv
 #   output/figures/  fig1_cap_vs_betweenness.png, fig2_coefficients.png,
-#                    fig3_network_<TEAM>.png, fig4_betweenness_by_position.png
+#                    fig3_network_<TEAM>.png, fig4_betweenness_by_position.png,
+#                    fig5_player_brokerage_<S>.png, fig6_team_summary_<S>.png
 #
 # Design (as in the proposal):
 #   outcome    log(cap hit)
@@ -126,6 +128,39 @@ desc <- df |>
             share_elc = mean(contract_type == "ELC"), .groups = "drop")
 write_csv(desc, file.path(TAB, paste0("descriptives_", SEASON, ".csv")))
 
+# Named player examples: the six highest-centrality skaters in each position group.
+top_players <- df |>
+  mutate(position_group = if_else(position == "D", "Defence", "Forwards")) |>
+  group_by(position_group) |>
+  arrange(desc(betweenness), desc(btw_rank), .by_group = TRUE) |>
+  slice_head(n = 6) |>
+  ungroup() |>
+  select(player_name, teams, position, position_group, gp, points, cap_hit_usd,
+         betweenness, btw_rank, partner_hhi)
+write_csv(top_players, file.path(TAB, paste0("player_brokerage_top12_", SEASON, ".csv")))
+
+# Use skaters with >= MIN_GP who played for one team to avoid attributing a
+# traded player's full-season cap hit to multiple teams.
+team_players <- nodes_team |>
+  filter(player_id %in% sample_ids) |>
+  group_by(team_abbr) |>
+  mutate(btw_rank = percent_rank(betweenness)) |>
+  ungroup() |>
+  inner_join(df |> select(player_id, n_teams, cap_hit_usd), by = "player_id") |>
+  filter(n_teams == 1)
+
+team_summary <- team_players |>
+  group_by(team_abbr) |>
+  summarise(
+    n_skaters = n_distinct(player_id),
+    mean_player_cap_hit_usd = mean(cap_hit_usd, na.rm = TRUE),
+    mean_betweenness_toi_weighted = weighted.mean(betweenness, toi_5v5_min, na.rm = TRUE),
+    mean_btw_rank_toi_weighted = weighted.mean(btw_rank, toi_5v5_min, na.rm = TRUE),
+    .groups = "drop"
+  ) |>
+  arrange(desc(mean_betweenness_toi_weighted))
+write_csv(team_summary, file.path(TAB, paste0("team_summary_", SEASON, ".csv")))
+
 # ---- 4. Models ----------------------------------------------------------------------
 controls <- "pts_per_60 + xg_share_5v5 + defenceman + age + toi_5v5_per_gp + contract_type + multi_team"
 f0 <- as.formula(paste("log_cap ~", controls))
@@ -197,6 +232,48 @@ p4 <- ggplot(df, aes(group, betweenness, fill = group)) +
   labs(x = NULL, y = "Betweenness (normalised, within team)",
        title = "Defencemen sit between more lines")
 ggsave(file.path(FIG, "fig4_betweenness_by_position.png"), p4, width = 6, height = 5, dpi = 300)
+
+# Fig 5: individually named skaters with the highest normalized betweenness
+player_plot_data <- top_players |>
+  mutate(group = position_group,
+         player_label = paste0(player_name, " (", teams, ")"))
+p5 <- ggplot(player_plot_data,
+             aes(betweenness, reorder(player_label, betweenness))) +
+  geom_point(aes(size = cap_hit_usd / 1e6, colour = group), alpha = 0.85) +
+  scale_colour_manual(values = pos_cols, name = NULL) +
+  scale_size_continuous(name = "Cap hit ($M)", range = c(3, 8)) +
+  labs(x = "Betweenness (normalized within team)", y = NULL,
+       title = "Network-central player examples",
+       subtitle = "Top six per position group; point size shows cap hit") +
+  theme(legend.position = "bottom")
+ggsave(file.path(FIG, paste0("fig5_player_brokerage_", SEASON, ".png")),
+       p5, width = 8, height = 5, dpi = 300)
+
+# Fig 6: descriptive team comparison; label the extreme team averages to keep
+# the 32-team chart readable. No team-level regression is estimated.
+team_label_codes <- c(
+  team_summary |> slice_max(mean_betweenness_toi_weighted, n = 1, with_ties = FALSE) |> pull(team_abbr),
+  team_summary |> slice_min(mean_betweenness_toi_weighted, n = 1, with_ties = FALSE) |> pull(team_abbr),
+  team_summary |> slice_max(mean_player_cap_hit_usd, n = 1, with_ties = FALSE) |> pull(team_abbr),
+  team_summary |> slice_min(mean_player_cap_hit_usd, n = 1, with_ties = FALSE) |> pull(team_abbr)
+)
+team_labels <- team_summary |>
+  filter(team_abbr %in% unique(team_label_codes)) |>
+  mutate(label_x = mean_betweenness_toi_weighted +
+           if_else(mean_betweenness_toi_weighted == min(mean_betweenness_toi_weighted), 0.003, 0))
+p6 <- ggplot(team_summary,
+             aes(mean_betweenness_toi_weighted, mean_player_cap_hit_usd / 1e6)) +
+  geom_point(aes(size = n_skaters), colour = "#1f77b4", alpha = 0.8) +
+  geom_text(data = team_labels, aes(x = label_x, label = team_abbr),
+            nudge_y = 0.08, size = 3) +
+  scale_size_continuous(name = "Skaters (>=20 GP)", range = c(2, 7)) +
+  labs(x = "TOI-weighted mean team betweenness",
+       y = "Mean player cap hit ($M)",
+       title = "Team-level network position and roster valuation",
+       subtitle = "All teams; labels mark extreme averages; descriptive only") +
+  theme(legend.position = "bottom")
+ggsave(file.path(FIG, paste0("fig6_team_summary_", SEASON, ".png")),
+       p6, width = 8, height = 5, dpi = 300)
 
 # Fig 3: one team's 5v5 network (edges >= MIN_EDGE shared minutes)
 e_tm <- edges |> filter(team_abbr == TEAM_EXAMPLE, shared_min >= MIN_EDGE)
