@@ -43,6 +43,19 @@ teams <- read_csv(
   show_col_types = FALSE
 )
 
+# Contract timing: keep contracts signed close to the season being measured.
+recent_cutoff <- as.Date("2023-07-01")
+signing_dates <- read_csv(
+  here("data", "processed", "cap_hits_2025.csv"),
+  show_col_types = FALSE
+) |>
+  distinct(player_id, signed_at)
+recent_sample <- analysis |>
+  inner_join(signing_dates, by = "player_id") |>
+  filter(!is.na(signed_at), signed_at >= recent_cutoff) |>
+  droplevels()
+stopifnot(!anyDuplicated(recent_sample$player_id))
+
 controls <- "pts_per_60 + xg_share_5v5 + defenceman + age + toi_5v5_per_gp + contract_type + multi_team"
 models <- list(
   M0_controls = lm(as.formula(paste("log_cap ~", controls)), data = analysis),
@@ -57,6 +70,10 @@ models <- list(
   M3_no_ELC = lm(
     as.formula(paste("log_cap ~ btw_rank +", controls)),
     data = filter(analysis, contract_type != "ELC") |> droplevels()
+  ),
+  M4_recent = lm(
+    as.formula(paste("log_cap ~ btw_rank +", controls)),
+    data = recent_sample
   )
 )
 
@@ -77,19 +94,20 @@ robust_term <- function(model, term) {
 network_results <- bind_rows(
   robust_term(models$M1_betweenness, "btw_rank") |> mutate(model = "M1: Betweenness"),
   robust_term(models$M2_concentration, "hhi_rank") |> mutate(model = "M2: Partner concentration"),
-  robust_term(models$M3_no_ELC, "btw_rank") |> mutate(model = "M3: Excluding ELCs")
+  robust_term(models$M3_no_ELC, "btw_rank") |> mutate(model = "M3: Excluding ELCs"),
+  robust_term(models$M4_recent, "btw_rank") |> mutate(model = "M4: Signed since July 2023")
 ) |>
   mutate(
     effect_pct = 100 * (exp(estimate) - 1),
     low_pct = 100 * (exp(ci_low) - 1),
     high_pct = 100 * (exp(ci_high) - 1),
     n = vapply(
-      c("M1_betweenness", "M2_concentration", "M3_no_ELC"),
+      c("M1_betweenness", "M2_concentration", "M3_no_ELC", "M4_recent"),
       \(name) nobs(models[[name]]),
       numeric(1)
     ),
     r_squared = vapply(
-      c("M1_betweenness", "M2_concentration", "M3_no_ELC"),
+      c("M1_betweenness", "M2_concentration", "M3_no_ELC", "M4_recent"),
       \(name) summary(models[[name]])$r.squared,
       numeric(1)
     )
@@ -130,7 +148,7 @@ Regular-season 2024-25 shift and play-by-play data were obtained through [fastRh
 
 The analysis sample contains skaters with at least 20 regular-season games and complete model variables (n = `r nrow(analysis)`). For each team, skaters are connected by the minutes they shared on ice during 5-on-5 play; special teams, empty-net situations, and 3-on-3 overtime are excluded. Edge distance is the inverse of shared minutes, and betweenness is normalized within each team. A percentile rank from 0 to 1 makes the coefficient comparable across teams of different sizes. For traded players, team ranks are averaged using 5-on-5 ice time. Partner concentration (HHI) is tested as an alternative network measure.
 
-The outcome is log annual cap hit. OLS models include points per 60, 5-on-5 expected-goals share, defenceman indicator, age, 5-on-5 ice time per game, contract type, and multi-team status. The primary model adds betweenness rank; the alternative model adds partner-concentration rank; and a robustness model excludes entry-level contracts (ELCs). Standard errors and 95% intervals use HC1 heteroskedasticity-robust estimates. The team comparison is descriptive: it includes all 32 clubs and only skaters with at least 20 games who played for one team. Its cap measure is the unweighted mean of individual cap hits, not team payroll; network averages are weighted by 5-on-5 ice time.
+The outcome is log annual cap hit. OLS models include points per 60, 5-on-5 expected-goals share, defenceman indicator, age, 5-on-5 ice time per game, contract type, and multi-team status. The primary model adds betweenness rank; the alternative model adds partner-concentration rank; a robustness model excludes entry-level contracts (ELCs); and a contract-timing model keeps only contracts signed on or after 1 July 2023, so that pay was set close to the season being measured. The 35 hand-filled cap hits have no signing date and are left out of that model. Standard errors and 95% intervals use HC1 heteroskedasticity-robust estimates. The team comparison is descriptive: it includes all 32 clubs and only skaters with at least 20 games who played for one team. Its cap measure is the unweighted mean of individual cap hits, not team payroll; network averages are weighted by 5-on-5 ice time.
 
 ```{r network-figure, fig.cap="Example 5-on-5 co-ice network for Carolina. Edges represent shared ice time; node size represents normalized betweenness. This is one team's structure, not a league-wide result."}
 knitr::include_graphics(here("output", "figures", "fig3_network_CAR.png"))
@@ -138,7 +156,7 @@ knitr::include_graphics(here("output", "figures", "fig3_network_CAR.png"))
 
 # Results
 
-The betweenness estimate is positive but uncertain. In the primary model, a full within-team rank increase corresponds to an estimated 5.6% cap-hit difference; its 95% interval ranges from −5.6% to +18.2% and includes zero (p = .342). The controls-only model explains 66.24% of sample variation; adding betweenness raises R² by only 0.0005. Partner-concentration rank is also not statistically distinguishable from zero (p = .690). Excluding ELCs leaves the betweenness estimate inconclusive (n = 601; p = .281). These results do not support a reliable network premium.
+The betweenness estimate is positive but uncertain. In the primary model, a full within-team rank increase corresponds to an estimated 5.6% cap-hit difference; its 95% interval ranges from −5.6% to +18.2% and includes zero (p = .342). The controls-only model explains 66.24% of sample variation; adding betweenness raises R² by only 0.0005. Partner-concentration rank is also not statistically distinguishable from zero (p = .690). Excluding ELCs leaves the betweenness estimate inconclusive (n = 601; p = .281). Restricting the sample to contracts signed since July 2023 gives an estimate of `r sprintf('%.1f', network_results[network_results$model == 'M4: Signed since July 2023', ]$effect_pct)`% (95% interval `r sprintf('%.1f', network_results[network_results$model == 'M4: Signed since July 2023', ]$low_pct)`% to `r sprintf('%.1f', network_results[network_results$model == 'M4: Signed since July 2023', ]$high_pct)`%; n = `r nobs(models$M4_recent)`; p = `r sub('^0', '', sprintf('%.3f', network_results[network_results$model == 'M4: Signed since July 2023', ]$p_value))`). These results do not support a reliable network premium.
 
 Points per 60 and 5-on-5 ice time per game are positively associated with cap hit in the adjusted models. The estimated 5-on-5 expected-goals share association is not statistically distinguishable from zero in these specifications. These are conditional associations, not causal effects.
 
@@ -183,7 +201,7 @@ The 2024-25 evidence suggests that network brokerage may describe how players ar
 
 # Appendix: Reproducibility and supplementary tables
 
-The analysis sample and generated tables/figures are read from the project directory. The report re-estimates all four OLS specifications and HC1 confidence intervals from `data/processed/analysis_sample_2025.csv`. Rebuilding the underlying sample from raw downloads requires the cached source files used by the ingestion and network scripts.
+The analysis sample and generated tables/figures are read from the project directory. The report re-estimates all five OLS specifications and HC1 confidence intervals from `data/processed/analysis_sample_2025.csv`. Rebuilding the underlying sample from raw downloads requires the cached source files used by the ingestion and network scripts.
 
 ## Network model estimates
 
@@ -193,7 +211,7 @@ network_results |>
     Model = model,
     `Effect (%)` = round(effect_pct, 1),
     `95% interval (%)` = sprintf("%.1f to %.1f", low_pct, high_pct),
-    `p-value` = signif(p_value, 3),
+    `p-value` = sprintf("%.3f", p_value),
     N = n,
     `R-squared` = round(r_squared, 4)
   ) |>
