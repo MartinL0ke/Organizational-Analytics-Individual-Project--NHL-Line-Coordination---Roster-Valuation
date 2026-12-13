@@ -44,7 +44,9 @@ nhl-org-analytics/
 │   └── 03_models_and_plots.R     # Runs regressions and exports player-, team-, and position-level visuals
 ├── deliverables/
 │   ├── 01_proposal.docx          # 400-word, 3-paragraph project proposal
-│   ├── 02_poster.pdf             # Conference poster PDF
+│   ├── 02_poster.pdf             # Conference poster PDF (single large sheet)
+│   ├── 02_poster_A4.pdf          # A4 edition: four sheets to assemble into a poster
+│   ├── 02_poster_A4.html         # Self-contained HTML source of the A4 edition
 │   ├── 03_final_report.docx      # 1,800-word final Word report
 │   ├── 03_final_report.Rmd       # Reproducible R Markdown source file
 │   └── 03_final_report.html      # Self-contained rendered HTML report

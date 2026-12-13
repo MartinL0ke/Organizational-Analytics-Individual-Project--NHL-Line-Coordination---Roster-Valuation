@@ -171,7 +171,12 @@ models <- list(
   M0_controls      = lm(f0, data = df),
   M1_betweenness   = lm(f1, data = df),
   M2_concentration = lm(f2, data = df),
-  M3_no_ELC        = lm(f1, data = df |> filter(contract_type != "ELC") |> droplevels())
+  M3_no_ELC        = lm(f1, data = df |> filter(contract_type != "ELC") |> droplevels()),
+  # Contract timing: contracts signed on or after 1 July 2023 (hand-filled cap hits have no date)
+  M4_signed_2023   = lm(f1, data = df |>
+                          inner_join(distinct(cap_hits, player_id, signed_at), by = "player_id") |>
+                          filter(!is.na(signed_at), signed_at >= as.Date("2023-07-01")) |>
+                          droplevels())
 )
 
 robust_tidy <- function(m, name) {
